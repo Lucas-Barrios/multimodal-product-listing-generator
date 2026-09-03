@@ -1,15 +1,28 @@
+"""LEGACY - the intermediate single-file refactor. Kept for historical comparison only.
+
+This file is NOT the entry point and is NOT imported by the package. Use
+`python -m product_generator` instead. See docs/before_after_comparison.md.
+
+It is the middle step between the original lab script
+(`legacy/product_generator_original.py`) and the current layered package in
+`src/product_generator/`: the pipeline was cleaned up and made import-safe, but
+still lived in one module. It is preserved verbatim and receives no fixes,
+dependency updates, or test coverage.
+"""
+
 from dotenv import load_dotenv
 import os
 import pandas as pd
 from datasets import load_dataset
 from openai import OpenAI
 import base64
+from dataclasses import dataclass
 from io import BytesIO
 import json
 import logging
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Protocol
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -25,6 +38,57 @@ DEFAULT_MAX_RETRIES = 3
 DEFAULT_BACKOFF_SECONDS = 1
 OUTPUT_PATH = Path("outputs/product_listings.json")
 LOG_PATH = Path("product_generator.log")
+
+
+@dataclass(frozen=True)
+class ProductGeneratorConfig:
+    """Runtime configuration for product listing generation."""
+
+    dataset_name: str = DATASET_NAME
+    dataset_split: str = DATASET_SPLIT
+    model: str = DEFAULT_MODEL
+    default_price: float = DEFAULT_PRICE
+    max_tokens: int = DEFAULT_MAX_TOKENS
+    num_products: int = DEFAULT_NUM_PRODUCTS
+    request_delay: int = REQUEST_DELAY_SECONDS
+    max_retries: int = DEFAULT_MAX_RETRIES
+    backoff_seconds: int | float = DEFAULT_BACKOFF_SECONDS
+    output_path: Path = OUTPUT_PATH
+
+
+@dataclass(frozen=True)
+class PromptRequirements:
+    """Configurable product-listing prompt requirements."""
+
+    title_max_chars: int = 60
+    description_word_range: str = "150-200"
+    feature_count_range: str = "5-7"
+    keyword_count_range: str = "10-15"
+
+
+DEFAULT_CONFIG = ProductGeneratorConfig()
+DEFAULT_PROMPT_REQUIREMENTS = PromptRequirements()
+LISTING_RESPONSE_SCHEMA = {
+    "title": "Product title here",
+    "description": "Full description here",
+    "features": ["Feature 1", "Feature 2"],
+    "keywords": "keyword1, keyword2",
+}
+
+
+class ImageLike(Protocol):
+    """Minimal image protocol required by encode_image()."""
+
+    def save(self, fp: Any, format: str | None = None) -> None:
+        ...
+
+
+class OpenAIRequestError(RuntimeError):
+    """Raised when an OpenAI API request fails after retries."""
+
+    def __init__(self, message: str, attempts: int):
+        super().__init__(message)
+        self.attempts = attempts
 
 
 logging.basicConfig(
@@ -184,6 +248,19 @@ class OpenAIWrapper:
         logger.error("OpenAI chat completion failed after %s attempts", self.max_retries)
         return self.create_error_response(last_error, self.max_retries)
 
+    def create_chat_completion_response(
+        self,
+        messages: list[dict],
+        model: str = DEFAULT_MODEL,
+        max_tokens: int = DEFAULT_MAX_TOKENS,
+    ) -> Any:
+        """Create a chat completion and return the raw response or raise a typed error."""
+        api_result = self.create_chat_completion(messages, model, max_tokens)
+        return require_successful_api_result(
+            api_result,
+            "OpenAIWrapper.create_chat_completion_response",
+        )
+
     def generate_description(
         self,
         prompt: str,
@@ -214,6 +291,23 @@ class OpenAIWrapper:
                 "Check that the API response includes choices[0].message.content.",
             )
             return self.create_error_response(error, api_result["attempts"])
+
+
+def require_successful_api_result(api_result: dict, function_name: str) -> Any:
+    """Return a raw API response from a wrapper result or raise a typed API error."""
+    if api_result["status"] == "error":
+        error = OpenAIRequestError(api_result["error"], api_result["attempts"])
+        print_error(
+            function_name,
+            error,
+            f"OpenAI API failed after {api_result['attempts']} attempt(s)",
+            "Check your API key, network connection, model name, quota, and rate limits.",
+            api_result["error"],
+        )
+        raise error
+
+    logger.info("OpenAI API call completed after %s attempt(s)", api_result["attempts"])
+    return api_result["response"]
 
 
 def load_json_file(file_path: str | Path) -> dict:
@@ -323,6 +417,14 @@ def apply_price_override(product_dict: dict, price: float | None = None) -> dict
     return product_data
 
 
+def apply_default_price(product_dict: dict, default_price: float = DEFAULT_PRICE) -> dict:
+    """Return product data with a price when the source row does not include one."""
+    product_data = product_dict.copy()
+    if product_data.get("price") is None:
+        product_data["price"] = default_price
+    return product_data
+
+
 def validate_product_data(product_dict: dict) -> bool:
     """Validate product data using Pydantic."""
     try:
@@ -339,18 +441,32 @@ def validate_product_data(product_dict: dict) -> bool:
         return False
 
 
-def build_product_data(product_row: Any, price: float | None = None) -> ProductData:
+def ensure_image_like(image: Any) -> ImageLike:
+    """Validate that an object has the minimal image API required for encoding."""
+    if not hasattr(image, "save"):
+        raise TypeError(f"Expected image object with save() method, got {type(image).__name__}")
+    return image
+
+
+def build_product_data(
+    product_row: Any,
+    price: float | None = None,
+    default_price: float = DEFAULT_PRICE,
+) -> ProductData:
     """Create validated product data from a dataset row."""
     try:
         if isinstance(product_row, ProductData):
             if price is None:
+                ensure_image_like(product_row.image)
                 logger.debug("Received already validated ProductData for id=%s", product_row.id)
                 return product_row
             product_row = product_row.model_dump(by_alias=True)
 
         product_dict = product_row_to_dict(product_row)
+        product_dict = apply_default_price(product_dict, default_price)
         product_dict = apply_price_override(product_dict, price)
         product = ProductData.model_validate(product_dict)
+        ensure_image_like(product.image)
         logger.info("Built ProductData for id=%s, name=%s", product.id, product.product_name)
         return product
     except ValidationError as error:
@@ -361,11 +477,20 @@ def build_product_data(product_row: Any, price: float | None = None) -> ProductD
             "Check the product row contains valid dataset fields and compatible field types.",
         )
         raise
+    except TypeError as error:
+        print_error(
+            "build_product_data",
+            error,
+            "Product image validation",
+            "Check that product image is a valid PIL-style image object with a save() method.",
+        )
+        raise
 
 
-def encode_image(pil_image: Any) -> str:
+def encode_image(pil_image: ImageLike) -> str:
     """Convert PIL image to base64 string for API transmission."""
     try:
+        pil_image = ensure_image_like(pil_image)
         logger.debug("Encoding image object of type %s", type(pil_image).__name__)
         buffer = BytesIO()
         pil_image.save(buffer, format="JPEG")
@@ -373,7 +498,7 @@ def encode_image(pil_image: Any) -> str:
         encoded_image = base64.b64encode(buffer.read()).decode("utf-8")
         logger.debug("Encoded image to base64 string with length=%s", len(encoded_image))
         return encoded_image
-    except AttributeError as error:
+    except (AttributeError, TypeError) as error:
         print_error(
             "encode_image",
             error,
@@ -391,6 +516,43 @@ def encode_image(pil_image: Any) -> str:
         raise
 
 
+def format_listing_response_schema(schema: dict = LISTING_RESPONSE_SCHEMA) -> str:
+    """Return the expected model response schema as formatted JSON."""
+    return json.dumps(schema, indent=4)
+
+
+def build_listing_prompt(
+    product_name: str,
+    price: float,
+    category: str,
+    additional_info: str | None = None,
+    requirements: PromptRequirements = DEFAULT_PROMPT_REQUIREMENTS,
+) -> str:
+    """Build a product-listing prompt from explicit product fields."""
+    additional_info_text = additional_info or "Not specified"
+    response_schema = format_listing_response_schema()
+    return f"""You are an expert e-commerce copywriter. Analyze the product image and create a compelling product listing.
+
+Product Information:
+- Name: {product_name}
+- Price: ${price:.2f}
+- Category: {category}
+- Additional Info: {additional_info_text}
+
+Please create a professional product listing that includes:
+
+1. **Product Title** (catchy, SEO-friendly, {requirements.title_max_chars} characters max)
+2. **Product Description** (detailed, {requirements.description_word_range} words)
+3. **Key Features** (bullet points, {requirements.feature_count_range} items)
+4. **SEO Keywords** (comma-separated, {requirements.keyword_count_range} keywords)
+
+Format your response as JSON with this exact structure:
+{response_schema}
+
+Be specific about what you see in the image. Mention colors, materials,
+design elements and distinctive features. Avoid generic descriptions."""
+
+
 def create_product_prompt(product: ProductData | dict) -> str:
     """Generate OpenAI prompt for a product."""
     try:
@@ -405,48 +567,19 @@ def create_product_prompt(product: ProductData | dict) -> str:
         )
         raise
 
-    prompt = f"""You are an expert e-commerce copywriter. Analyze the product image and create a compelling product listing.
-
-Product Information:
-- Name: {product.product_name}
-- Price: ${product.price:.2f}
-- Category: {product.category}
-- Additional Info: {product.additional_info}
-
-Please create a professional product listing that includes:
-
-1. **Product Title** (catchy, SEO-friendly, 60 characters max)
-2. **Product Description** (detailed, 150-200 words)
-3. **Key Features** (bullet points, 5-7 items)
-4. **SEO Keywords** (comma-separated, 10-15 keywords)
-
-Format your response as JSON with this exact structure:
-{{
-    "title": "Product title here",
-    "description": "Full description here",
-    "features": ["Feature 1", "Feature 2"],
-    "keywords": "keyword1, keyword2"
-}}
-
-Be specific about what you see in the image. Mention colors, materials,
-design elements and distinctive features. Avoid generic descriptions."""
+    prompt = build_listing_prompt(
+        product.product_name,
+        product.price,
+        product.category,
+        product.additional_info,
+    )
     logger.debug("Created product prompt for id=%s with length=%s", product.id, len(prompt))
     return prompt
 
 
 def create_product_listing_prompt(product_name, price, category, additional_info=None):
     """Create a structured prompt for generating product listings."""
-    product_dict = {
-        "id": 0,
-        "productDisplayName": product_name,
-        "masterCategory": category,
-        "baseColour": "",
-        "season": "",
-        "usage": additional_info or "",
-        "price": price,
-        "image": None,
-    }
-    return create_product_prompt(product_dict)
+    return build_listing_prompt(product_name, price, category, additional_info)
 
 
 def extract_json_from_text(raw_text: str) -> str:
@@ -611,21 +744,9 @@ def call_listing_api(
     """Call the OpenAI API for a product listing through the wrapper."""
     logger.info("Calling listing API with model=%s, max_tokens=%s", model, max_tokens)
     wrapper = api_client if isinstance(api_client, OpenAIWrapper) else OpenAIWrapper(client=api_client)
-    api_result = wrapper.create_chat_completion(messages, model, max_tokens)
-
-    if api_result["status"] == "error":
-        error = RuntimeError(api_result["error"])
-        print_error(
-            "call_listing_api",
-            error,
-            f"OpenAI API failed after {api_result['attempts']} attempt(s)",
-            "Check your API key, network connection, model name, quota, and rate limits.",
-            api_result["error"],
-        )
-        raise error
-
-    logger.info("Listing API call completed after %s attempt(s)", api_result["attempts"])
-    return api_result["response"]
+    response = wrapper.create_chat_completion_response(messages, model, max_tokens)
+    logger.info("Listing API call completed")
+    return response
 
 
 def create_success_result(listing: dict) -> dict:
@@ -633,9 +754,19 @@ def create_success_result(listing: dict) -> dict:
     return {"status": "success", "listing": listing}
 
 
-def create_error_result(error: Exception) -> dict:
-    """Create a failed processing result."""
-    return {"status": "error", "error": str(error)}
+def create_error_result(
+    error: Exception,
+    function_name: str,
+    location: str,
+    suggestion: str,
+) -> dict:
+    """Create a failed processing result and report the underlying error."""
+    print_error(function_name, error, location, suggestion)
+    return {
+        "status": "error",
+        "error_type": type(error).__name__,
+        "error": str(error),
+    }
 
 
 def generate_listing_for_product(
@@ -663,8 +794,12 @@ def safely_generate_listing_for_product(
     try:
         return generate_listing_for_product(product, api_client, model, max_tokens)
     except Exception as error:
-        logger.error("Listing generation failed for product id=%s: %s", product.id, error)
-        return create_error_result(error)
+        return create_error_result(
+            error,
+            "safely_generate_listing_for_product",
+            f"Product id={product.id}, name='{product.product_name}'",
+            "Check image encoding, prompt construction, API availability, and JSON response format.",
+        )
 
 
 def generate_product_listing(
@@ -680,7 +815,12 @@ def generate_product_listing(
         return generate_listing_for_product(product, api_client, model, max_tokens)
 
     except Exception as error:
-        return create_error_result(error)
+        return create_error_result(
+            error,
+            "generate_product_listing",
+            f"Product row type '{type(product_row).__name__}'",
+            "Check product row fields, image value, API client, and model response format.",
+        )
 
 
 def load_product_dataset_split(dataset_name: str = DATASET_NAME, split: str = DATASET_SPLIT) -> Any:
@@ -737,6 +877,8 @@ def summarize_results(results: list[dict]) -> dict:
 def get_product_rows(df: pd.DataFrame, num_products: int) -> list[Any]:
     """Return the product rows selected for processing."""
     try:
+        if num_products < 0:
+            raise ValueError("num_products must be greater than or equal to 0")
         total = min(num_products, len(df))
         logger.info("Selecting %s product row(s) from DataFrame with %s row(s)", total, len(df))
         return [df.iloc[i] for i in range(total)]
@@ -750,20 +892,31 @@ def get_product_rows(df: pd.DataFrame, num_products: int) -> list[Any]:
         raise
 
 
-def process_product(product: ProductData, api_client: Any) -> dict:
+def process_product(
+    product: ProductData,
+    api_client: Any,
+    model: str = DEFAULT_MODEL,
+    max_tokens: int = DEFAULT_MAX_TOKENS,
+) -> dict:
     """Process one validated product."""
     logger.info("Processing product id=%s", product.id)
-    result = safely_generate_listing_for_product(product, api_client)
+    result = safely_generate_listing_for_product(product, api_client, model, max_tokens)
     formatted_result = format_output(product, result)
     logger.info("Finished processing product id=%s with status=%s", product.id, formatted_result["status"])
     return formatted_result
 
 
-def process_product_row(product_row: Any, api_client: Any) -> dict:
+def process_product_row(
+    product_row: Any,
+    api_client: Any,
+    model: str = DEFAULT_MODEL,
+    max_tokens: int = DEFAULT_MAX_TOKENS,
+    default_price: float = DEFAULT_PRICE,
+) -> dict:
     """Validate and process one product row."""
     try:
-        product = build_product_data(product_row)
-        return process_product(product, api_client)
+        product = build_product_data(product_row, default_price=default_price)
+        return process_product(product, api_client, model, max_tokens)
     except Exception as error:
         print_error(
             "process_product_row",
@@ -815,23 +968,66 @@ def print_summary(summary: dict, output_path: Path) -> None:
     print(f"✓ Results saved to {output_path}")
 
 
+ProductStartCallback = Callable[[int, int, ProductData], None]
+ProductResultCallback = Callable[[int, int, ProductData, dict], None]
+WaitCallback = Callable[[int, int, int], None]
+
+
+def process_product_rows(
+    product_rows: list[Any],
+    api_client: Any,
+    request_delay: int = REQUEST_DELAY_SECONDS,
+    model: str = DEFAULT_MODEL,
+    max_tokens: int = DEFAULT_MAX_TOKENS,
+    default_price: float = DEFAULT_PRICE,
+    on_product_start: ProductStartCallback | None = None,
+    on_product_result: ProductResultCallback | None = None,
+    on_wait: WaitCallback | None = None,
+) -> list[dict]:
+    """Process selected product rows using optional reporting callbacks."""
+    results = []
+    total = len(product_rows)
+
+    for index, product_row in enumerate(product_rows):
+        product = build_product_data(product_row, default_price=default_price)
+        logger.info("Processing product %s/%s: %s", index + 1, total, product.product_name)
+
+        if on_product_start:
+            on_product_start(index, total, product)
+
+        formatted_result = process_product(product, api_client, model, max_tokens)
+        results.append(formatted_result)
+
+        if on_product_result:
+            on_product_result(index, total, product, formatted_result)
+
+        if on_wait:
+            on_wait(index, total, request_delay)
+        wait_before_next_request(index, total, request_delay)
+
+    return results
+
+
 def process_multiple_products(
     df: pd.DataFrame,
     api_client: Any,
     num_products: int = DEFAULT_NUM_PRODUCTS,
     request_delay: int = REQUEST_DELAY_SECONDS,
+    model: str = DEFAULT_MODEL,
+    max_tokens: int = DEFAULT_MAX_TOKENS,
+    default_price: float = DEFAULT_PRICE,
 ) -> list[dict]:
     """Process multiple products."""
     logger.info("Starting processing for up to %s product(s)", num_products)
-    results = []
     product_rows = get_product_rows(df, num_products)
-
-    for i, product_row in enumerate(product_rows):
-        product = build_product_data(product_row)
-        logger.info("Processing product %s/%s: %s", i + 1, len(product_rows), product.product_name)
-        results.append(process_product(product, api_client))
-        wait_before_next_request(i, len(product_rows), request_delay)
-
+    results = process_product_rows(
+        product_rows,
+        api_client,
+        request_delay=request_delay,
+        model=model,
+        max_tokens=max_tokens,
+        default_price=default_price,
+    )
     logger.info("Finished processing %s product(s)", len(results))
     return results
 
@@ -848,25 +1044,28 @@ def run_product_batch(
     num_products: int = DEFAULT_NUM_PRODUCTS,
     output_path: Path = OUTPUT_PATH,
     request_delay: int = REQUEST_DELAY_SECONDS,
+    model: str = DEFAULT_MODEL,
+    max_tokens: int = DEFAULT_MAX_TOKENS,
+    default_price: float = DEFAULT_PRICE,
 ) -> list[dict]:
     """Run product processing, reporting, and saving."""
     logger.info("Starting product batch run for up to %s product(s)", num_products)
-    results = []
     product_rows = get_product_rows(df, num_products)
     total = len(product_rows)
 
     print_processing_header(total)
 
-    for i, product_row in enumerate(product_rows):
-        product = build_product_data(product_row)
-        print_product_progress(i, total, product.product_name)
-
-        formatted_result = process_product(product, api_client)
-        results.append(formatted_result)
-
-        print_result_status(formatted_result)
-        print_wait_message(i, total, request_delay)
-        wait_before_next_request(i, total, request_delay)
+    results = process_product_rows(
+        product_rows,
+        api_client,
+        request_delay=request_delay,
+        model=model,
+        max_tokens=max_tokens,
+        default_price=default_price,
+        on_product_start=lambda index, count, product: print_product_progress(index, count, product.product_name),
+        on_product_result=lambda _index, _count, _product, result: print_result_status(result),
+        on_wait=print_wait_message,
+    )
 
     save_results(results, output_path)
 
@@ -877,7 +1076,7 @@ def run_product_batch(
     return results
 
 
-def create_openai_client() -> OpenAIWrapper:
+def create_openai_client(config: ProductGeneratorConfig = DEFAULT_CONFIG) -> OpenAIWrapper:
     """Initialize the OpenAI API wrapper from environment variables."""
     api_key = os.getenv("OPENAI_API_KEY")
     if not api_key:
@@ -893,8 +1092,8 @@ def create_openai_client() -> OpenAIWrapper:
         logger.info("Creating OpenAI wrapper from environment variable OPENAI_API_KEY")
         wrapper = OpenAIWrapper(
             api_key=api_key,
-            max_retries=DEFAULT_MAX_RETRIES,
-            backoff_seconds=DEFAULT_BACKOFF_SECONDS,
+            max_retries=config.max_retries,
+            backoff_seconds=config.backoff_seconds,
         )
         logger.info("OpenAI wrapper created successfully")
         return wrapper
@@ -908,19 +1107,33 @@ def create_openai_client() -> OpenAIWrapper:
         raise
 
 
-def main() -> None:
-    """Run batch product listing generation."""
+def run_configured_product_batch(config: ProductGeneratorConfig = DEFAULT_CONFIG) -> list[dict]:
+    """Run product generation using one explicit runtime configuration."""
     load_dotenv()
     logger.info("Starting product generator")
 
-    client = create_openai_client()
+    client = create_openai_client(config)
     print("✓ API client initialized successfully")
 
     print("\nLoading product dataset...")
-    products_df = load_product_dataset()
+    products_df = load_product_dataset(config.dataset_name, config.dataset_split)
     print(f"✓ Loaded {len(products_df)} products")
 
-    run_product_batch(products_df, client, num_products=DEFAULT_NUM_PRODUCTS)
+    return run_product_batch(
+        products_df,
+        client,
+        num_products=config.num_products,
+        output_path=config.output_path,
+        request_delay=config.request_delay,
+        model=config.model,
+        max_tokens=config.max_tokens,
+        default_price=config.default_price,
+    )
+
+
+def main(config: ProductGeneratorConfig = DEFAULT_CONFIG) -> None:
+    """Run batch product listing generation."""
+    run_configured_product_batch(config)
     logger.info("Product generator finished")
 
 

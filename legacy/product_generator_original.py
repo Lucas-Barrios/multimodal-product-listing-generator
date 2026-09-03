@@ -1,3 +1,14 @@
+"""LEGACY - the original single-file lab implementation. Kept for historical comparison only.
+
+This file is NOT the entry point and is NOT imported by the package. Use
+`python -m product_generator` instead. See docs/before_after_comparison.md.
+
+The original script executed the full pipeline (HuggingFace download + live
+OpenAI calls) at import time. That top-level execution is preserved verbatim
+below but guarded behind `if __name__ == "__main__":` so that merely importing
+or collecting this file cannot download datasets or spend money.
+"""
+
 from dotenv import load_dotenv
 import os
 import pandas as pd
@@ -9,21 +20,30 @@ import json
 import time
 from pathlib import Path
 
-# Load environment variables
-load_dotenv()
+# NOTE (legacy guard): in the original file the next block ran at import time.
+client = None
+products_df = None
 
-# Initialize OpenAI client
-client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-print("✓ API client initialized successfully")
 
-# Load dataset from HuggingFace
-print("\nLoading product dataset...")
-dataset = load_dataset(
-    "ashraq/fashion-product-images-small",
-    split="train[:10]"
-)
-products_df = pd.DataFrame(dataset)
-print(f"✓ Loaded {len(products_df)} products")
+def _original_module_level_setup():
+    """Original top-level setup, moved verbatim into a function."""
+    global client, products_df
+
+    # Load environment variables
+    load_dotenv()
+
+    # Initialize OpenAI client
+    client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+    print("✓ API client initialized successfully")
+
+    # Load dataset from HuggingFace
+    print("\nLoading product dataset...")
+    dataset = load_dataset(
+        "ashraq/fashion-product-images-small",
+        split="train[:10]"
+    )
+    products_df = pd.DataFrame(dataset)
+    print(f"✓ Loaded {len(products_df)} products")
 
 def encode_image(pil_image):
     """Convert PIL image to base64 string for API transmission."""
@@ -161,5 +181,7 @@ def process_multiple_products(df, num_products=3):
 
     return results
 
-# Run batch processing
-results = process_multiple_products(products_df, num_products=3)
+# Run batch processing (originally at module level; now guarded).
+if __name__ == "__main__":
+    _original_module_level_setup()
+    results = process_multiple_products(products_df, num_products=3)

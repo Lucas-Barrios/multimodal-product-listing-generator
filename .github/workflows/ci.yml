@@ -1,0 +1,231 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Ensure nothing in CI can reach a real provider, even by accident.
+  OPENAI_API_KEY: ""
+
+jobs:
+  test:
+    name: Lint, test and offline demo (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+
+    steps:
+      # actions/checkout v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+
+      # actions/setup-python v5.3.0
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install package and dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Lint
+        run: ruff check .
+
+      - name: Format check
+        run: ruff format --check .
+
+      - name: Tests with coverage gate
+        run: |
+          pytest -q \
+            --cov=product_generator \
+            --cov-report=term-missing \
+            --cov-report=xml \
+            --cov-fail-under=90
+
+      - name: Offline mock demo
+        run: python -m product_generator --mock --output outputs/ci_demo.json
+
+      - name: Deterministic evaluation
+        run: |
+          python -m product_generator.evaluation \
+            --report outputs/ci_evaluation.json
+
+      # Proves the live path is unreachable by accident: the dry run needs no
+      # key, sends nothing, and the guards refuse every incomplete invocation.
+      - name: Live-benchmark dry run (no network, no key)
+        run: |
+          python -m product_generator.evaluation \
+            --live --dry-run --model gpt-4o \
+            --max-examples 1 --max-cost-usd 0.10
+
+      - name: Assert the live benchmark refuses to run unconfirmed
+        run: |
+          set +e
+          python -m product_generator.evaluation --live \
+            --model gpt-4o --max-examples 1 --max-cost-usd 0.10
+          if [ $? -eq 0 ]; then
+            echo "::error::live benchmark ran without --confirm-live"
+            exit 1
+          fi
+          python -m product_generator.evaluation --live --confirm-live \
+            --model gpt-4o --max-examples 1
+          if [ $? -eq 0 ]; then
+            echo "::error::live benchmark ran without a budget ceiling"
+            exit 1
+          fi
+          echo "live benchmark correctly refused both invocations"
+
+      - name: Demo and review import safety
+        run: |
+          python -c "
+          import sys; sys.path.insert(0, 'demo')
+          import app, upload_guard
+          assert app.is_deterministic(), 'demo must default to deterministic mode'
+          import product_generator.review, product_generator.review_app
+          import product_generator.live_benchmark, product_generator.impact
+          print('demo and review modules import cleanly')
+          "
+
+      - name: Assert no sensitive payload reached the demo output
+        run: |
+          python - <<'PY'
+          import json, pathlib, re
+          for name in ("outputs/ci_demo.json", "outputs/ci_evaluation.json"):
+              text = pathlib.Path(name).read_text()
+              assert "base64," not in text, f"{name} contains image payload"
+              assert not re.search(r"sk-[A-Za-z0-9_-]{16,}", text), f"{name} contains a key"
+              json.loads(text)
+
+          # No human score, hallucination rate or pilot result may appear in an
+          # artifact until real data exists to produce one.
+          report = json.loads(pathlib.Path("outputs/ci_evaluation.json").read_text())
+          human = report["human_review"]
+          assert human["labelled_dataset_available"] is False
+          for row in human["template"]:
+              assert all(value is None for value in row["scores"].values()), (
+                  "a human-review score was populated without a human reviewer"
+              )
+          print("artifact scan clean")
+          PY
+
+  secret-scan:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      # actions/checkout v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+
+      # Self-contained scan: no third-party action, no licence key, and it
+      # never echoes a match -- only the file and line where one was found.
+      - name: Scan working tree and full history for secrets
+        run: |
+          python - <<'PY'
+          import re, subprocess, sys
+
+          PATTERNS = {
+              "openai key": r"sk-[A-Za-z0-9_-]{20,}",
+              "aws access key": r"AKIA[0-9A-Z]{16}",
+              "private key block": r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",
+              "github token": r"gh[pousr]_[A-Za-z0-9]{36,}",
+              "slack token": r"xox[baprs]-[A-Za-z0-9-]{10,}",
+              "aws signed url": r"X-Amz-Signature=[A-Fa-f0-9]{16,}",
+              "assigned api key": r"(?i)(api[_-]?key|secret|token)\s*[:=]\s*['\"][A-Za-z0-9_\-]{24,}['\"]",
+          }
+          # Placeholders that are meant to be committed.
+          ALLOW = re.compile(r"your-key-here|example|placeholder|REDACTED|xxxx", re.I)
+
+          def scan(label, text):
+              findings = []
+              for line_no, line in enumerate(text.splitlines(), 1):
+                  if ALLOW.search(line):
+                      continue
+                  for name, pattern in PATTERNS.items():
+                      if re.search(pattern, line):
+                          findings.append(f"{label}:{line_no}: possible {name}")
+              return findings
+
+          findings = []
+
+          tracked = subprocess.run(
+              ["git", "ls-files"], capture_output=True, text=True, check=True
+          ).stdout.split()
+          for path in tracked:
+              try:
+                  with open(path, encoding="utf-8", errors="ignore") as handle:
+                      findings += scan(path, handle.read())
+              except OSError:
+                  pass
+
+          history = subprocess.run(
+              ["git", "log", "-p", "--all"], capture_output=True, text=True
+          ).stdout
+          findings += scan("<git history>", history)
+
+          if findings:
+              print("::error::possible secrets detected")
+              for finding in sorted(set(findings)):
+                  print(finding)
+              sys.exit(1)
+          print("secret scan clean: working tree and full history")
+          PY
+
+      - name: Fail if a .env file is tracked
+        run: |
+          if git ls-files --error-unmatch .env >/dev/null 2>&1; then
+            echo "::error::.env is tracked in git"
+            exit 1
+          fi
+          echo "no tracked .env"
+
+  no-sensitive-artifacts:
+    name: No committed runs, reviewer data or images
+    runs-on: ubuntu-latest
+    steps:
+      # actions/checkout v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Assert live runs and reviewer data are not tracked
+        run: |
+          python - <<'PY'
+          import subprocess, sys
+
+          tracked = subprocess.run(
+              ["git", "ls-files"], capture_output=True, text=True, check=True
+          ).stdout.split()
+
+          problems = []
+          for path in tracked:
+              lower = path.lower()
+              if lower.startswith("evaluation/runs/"):
+                  problems.append(f"{path}: live run output must not be committed")
+              if lower.endswith(("reviews.json", "claim_reviews.json")):
+                  problems.append(f"{path}: reviewer data must not be committed")
+              if lower.endswith((".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp")):
+                  problems.append(f"{path}: image binaries must not be committed")
+              if lower.endswith("secrets.toml"):
+                  problems.append(f"{path}: secrets file must not be committed")
+
+          if problems:
+              print("::error::sensitive artifacts are tracked in git")
+              for problem in problems:
+                  print(problem)
+              sys.exit(1)
+          print("no live runs, reviewer data, image binaries or secrets tracked")
+          PY

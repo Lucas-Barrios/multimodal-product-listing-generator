@@ -1,0 +1,19 @@
+{
+  "_comment": "Token prices used to ESTIMATE cost. Null prices mean the project has no trustworthy configured source for that model, and cost is reported as 'unavailable' rather than guessed. To enable cost estimation, fill in the rates from your provider's official pricing page, set effective_date to the date you read them, and record the URL in source.",
+  "schema_version": "1",
+  "currency": "USD",
+  "models": {
+    "gpt-4o": {
+      "input_usd_per_1m_tokens": null,
+      "output_usd_per_1m_tokens": null,
+      "effective_date": null,
+      "source": "unavailable - not configured by the repository owner"
+    },
+    "gpt-4o-mini": {
+      "input_usd_per_1m_tokens": null,
+      "output_usd_per_1m_tokens": null,
+      "effective_date": null,
+      "source": "unavailable - not configured by the repository owner"
+    }
+  }
+}

@@ -1,0 +1,85 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "product-generator"
+version = "1.0.0"
+description = "A tested multimodal AI pipeline that turns product images and catalogue metadata into validated e-commerce listings."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Lucas Barrios" }]
+keywords = ["llm", "multimodal", "openai", "e-commerce", "structured-output"]
+classifiers = [
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "License :: OSI Approved :: MIT License",
+]
+
+# Runtime dependencies actually imported by src/product_generator.
+dependencies = [
+  "openai>=1.40,<3",
+  "pydantic>=2.7,<3",
+  "pillow>=10,<13",
+  "python-dotenv>=1.0,<2",
+]
+
+[project.optional-dependencies]
+# Only needed for live mode against the HuggingFace catalogue.
+dataset = ["datasets>=2.19", "pandas>=2.2"]
+# Local human-review UI and the public demo application.
+review = ["streamlit>=1.30,<2"]
+demo = ["streamlit>=1.30,<2"]
+dev = [
+  "pytest>=8.0",
+  "pytest-cov>=5.0",
+  "ruff>=0.6",
+]
+
+[project.scripts]
+product-generator = "product_generator.cli:main"
+product-generator-evaluate = "product_generator.evaluation:main"
+product-generator-review = "product_generator.review:main"
+
+[project.urls]
+Homepage = "https://github.com/Lucas-Barrios/product_generator_refactored"
+Repository = "https://github.com/Lucas-Barrios/product_generator_refactored"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/product_generator"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+# Makes the suite runnable from a fresh clone even before `pip install -e .`.
+pythonpath = ["src", "."]
+filterwarnings = ["error::DeprecationWarning:product_generator.*"]
+
+[tool.coverage.run]
+source = ["product_generator"]
+branch = true
+# review_app.py is a Streamlit UI: its body only runs inside a Streamlit
+# process, so it is exercised manually rather than by the unit suite.
+omit = ["*/__main__.py", "*/review_app.py"]
+
+[tool.coverage.report]
+exclude_lines = [
+  "pragma: no cover",
+  "if __name__ == .__main__.:",
+  "raise NotImplementedError",
+  "if TYPE_CHECKING:",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = ["legacy", "venv", "outputs", "evaluation/runs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "C4", "SIM"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B011"]

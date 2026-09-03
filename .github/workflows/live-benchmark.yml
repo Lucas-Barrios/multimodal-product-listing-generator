@@ -1,0 +1,196 @@
+name: Live benchmark (manual)
+
+# This workflow spends real money. It therefore:
+#   * runs ONLY on explicit manual dispatch -- never on push, never on a pull
+#     request, never on a schedule;
+#   * requires the operator to type a model, dataset version, example cap and
+#     spend ceiling at dispatch time, with no defaults that could hide a large
+#     run behind a single click;
+#   * reads its key from a protected environment secret, so a fork cannot reach
+#     it and a pull request cannot trigger it;
+#   * fails closed when usage or cost cannot be measured;
+#   * uploads only the sanitized export, never raw run output.
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Model id available to the configured account (e.g. gpt-4o)"
+        required: true
+        type: string
+      dataset_version:
+        description: "Fixture dataset version (e.g. v1)"
+        required: true
+        default: "v1"
+        type: string
+      max_examples:
+        description: "Hard cap on the number of requests"
+        required: true
+        type: string
+      max_cost_usd:
+        description: "Hard spend ceiling in USD (e.g. 2.00)"
+        required: true
+        type: string
+      confirm:
+        description: 'Type exactly: I UNDERSTAND THIS SPENDS MONEY'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  # One live run at a time, and never cancelled mid-flight: a cancelled run
+  # spends money without producing a manifest.
+  group: live-benchmark
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    name: Live benchmark
+    runs-on: ubuntu-latest
+    # A protected environment: its secret is unavailable to forks, and it can
+    # be configured to require a reviewer's approval before the job starts.
+    environment: live-benchmark
+    timeout-minutes: 30
+
+    steps:
+      - name: Verify the spend confirmation
+        run: |
+          if [ "${{ inputs.confirm }}" != "I UNDERSTAND THIS SPENDS MONEY" ]; then
+            echo "::error::confirmation phrase not given; refusing to run"
+            exit 1
+          fi
+
+      - name: Verify the budget inputs are finite and bounded
+        run: |
+          python - <<'PY'
+          import os, sys
+
+          examples = os.environ["MAX_EXAMPLES"]
+          cost = os.environ["MAX_COST"]
+
+          try:
+              examples = int(examples)
+              cost = float(cost)
+          except ValueError:
+              print("::error::max_examples must be an integer and max_cost_usd a number")
+              sys.exit(1)
+
+          if not 1 <= examples <= 100:
+              print("::error::max_examples must be between 1 and 100")
+              sys.exit(1)
+          # A ceiling on the ceiling: a mistyped budget cannot authorise a large run.
+          if not 0 < cost <= 10.0:
+              print("::error::max_cost_usd must be greater than 0 and at most 10.00")
+              sys.exit(1)
+          print(f"accepted: {examples} examples, ${cost:.2f} ceiling")
+          PY
+        env:
+          MAX_EXAMPLES: ${{ inputs.max_examples }}
+          MAX_COST: ${{ inputs.max_cost_usd }}
+
+      # actions/checkout v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+
+      # actions/setup-python v5.3.0
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Dry run first (no request is sent)
+        run: |
+          python -m product_generator.evaluation \
+            --live --dry-run \
+            --model "${{ inputs.model }}" \
+            --dataset-version "${{ inputs.dataset_version }}" \
+            --max-examples "${{ inputs.max_examples }}" \
+            --max-cost-usd "${{ inputs.max_cost_usd }}"
+
+      - name: Live benchmark
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          if [ -z "$OPENAI_API_KEY" ]; then
+            echo "::error::OPENAI_API_KEY is not configured in the live-benchmark environment"
+            exit 1
+          fi
+          # Output goes to a gitignored directory and is never committed.
+          python -m product_generator.evaluation \
+            --live --confirm-live \
+            --model "${{ inputs.model }}" \
+            --dataset-version "${{ inputs.dataset_version }}" \
+            --max-examples "${{ inputs.max_examples }}" \
+            --max-cost-usd "${{ inputs.max_cost_usd }}" \
+            --output evaluation/runs/ci_live_run.jsonl
+
+      - name: Fail closed if usage or cost could not be measured
+        run: |
+          python - <<'PY'
+          import json, pathlib, sys
+
+          manifest = json.loads(
+              pathlib.Path("evaluation/runs/ci_live_run_manifest.json").read_text()
+          )
+
+          if manifest["usage"]["status"] != "measured":
+              print("::error::token usage was not reported; a run that cannot be measured fails")
+              sys.exit(1)
+
+          budget = manifest["budget"]
+          if budget["cost_status"] == "unavailable":
+              print(
+                  "::error::cost could not be established. Configure dated prices in "
+                  "config/pricing.json, or do not run a live benchmark in CI."
+              )
+              sys.exit(1)
+          if budget["spent_usd"] > budget["max_cost_usd"]:
+              print("::error::spend exceeded the configured ceiling")
+              sys.exit(1)
+
+          print(
+              f"measured: {manifest['examples_succeeded']}/{manifest['examples_attempted']} "
+              f"succeeded, {manifest['usage']['total_tokens']} tokens, "
+              f"${budget['spent_usd']} of ${budget['max_cost_usd']}"
+          )
+          PY
+
+      - name: Build the sanitized export
+        run: |
+          python -m product_generator.evaluation \
+            --export-run evaluation/runs/ci_live_run.jsonl \
+            --export-to sanitized/live_run_summary.json
+
+      - name: Verify the export leaks nothing before it is uploaded
+        run: |
+          python - <<'PY'
+          import pathlib, re, sys
+
+          text = pathlib.Path("sanitized/live_run_summary.json").read_text()
+          patterns = {
+              "api key": r"sk-[A-Za-z0-9_-]{16,}",
+              "image payload": r"base64,[A-Za-z0-9+/]{40,}",
+              "authorization": r"(?i)authorization\s*[:=]",
+          }
+          found = [name for name, pattern in patterns.items() if re.search(pattern, text)]
+          if found:
+              print(f"::error::export contains {', '.join(found)}; not uploading")
+              sys.exit(1)
+          print("export is clean")
+          PY
+
+      # Only the sanitized summary is uploaded. Raw run output stays on the
+      # runner and is destroyed with it.
+      # actions/upload-artifact v4.4.3
+      - uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882
+        with:
+          name: sanitized-live-benchmark
+          path: sanitized/live_run_summary.json
+          retention-days: 30

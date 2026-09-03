@@ -1,0 +1,13 @@
+# Demo server configuration. Values here are public; secrets never live in this file.
+[server]
+# Reject oversized uploads at the server boundary, before the app sees them.
+maxUploadSize = 5
+enableXsrfProtection = true
+enableCORS = true
+
+[browser]
+# Never send usage telemetry from a page that handles user uploads.
+gatherUsageStats = false
+
+[theme]
+base = "light"

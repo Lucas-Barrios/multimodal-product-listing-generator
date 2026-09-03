@@ -1,8 +1,47 @@
-venv/
+# Secrets - never commit
 .env
-__pycache__/
-*.pyc
-.DS_Store
+.env.*
+!.env.example
+
+# Generated runtime output (fixtures/ is committed; outputs/ is not)
 outputs/
-*.json
-product_generator.log
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.eggs/
+
+# Environments
+venv/
+.venv/
+env/
+
+# Tooling caches
+.pytest_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+# macOS/editor copies such as ".coverage 2" that the patterns above miss.
+.coverage *
+coverage.xml
+coverage.json
+htmlcov/
+.mypy_cache/
+
+# OS
+.DS_Store
+
+# Live evaluation runs and reviewer data: never committed
+evaluation/runs/
+
+# Streamlit secrets (the .example file is committed, the real one never is)
+.streamlit/secrets.toml
+
+# Local agent session reports
+IMPLEMENTATION_SUMMARY.md
+IMPLEMENTATION_SUMMARY_02.md
+IMPLEMENTATION_SUMMARY_03.md

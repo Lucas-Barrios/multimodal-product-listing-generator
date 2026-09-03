@@ -1,6 +1,23 @@
 # Before and After Comparison
 
-This document compares `product_generator_original.py` with the refactored `product_generator.py`.
+This document records the project's two refactoring stages.
+
+- **Stage 1** (below): the original lab script -> a single refactored module.
+- **Stage 2** ([jump to it](#stage-2-monolith-to-package)): that module -> the
+  tested `src/product_generator/` package that exists today.
+
+Both earlier versions are preserved in [`legacy/`](../legacy/):
+
+| File | What it is |
+| --- | --- |
+| [`product_generator_original.py`](../legacy/product_generator_original.py) | The original lab script. Its module-level execution is now guarded behind `__main__` so importing it is safe; the code is otherwise verbatim. |
+| [`product_generator_refactored_monolith.py`](../legacy/product_generator_refactored_monolith.py) | The Stage 1 result: one 1,129-line module. |
+| [`openai_wrapper.py`](../legacy/openai_wrapper.py) | An early standalone extraction of the API wrapper. |
+
+## Stage 1 - original script to refactored module
+
+This section compares `product_generator_original.py` with the Stage 1 module
+(now at `legacy/product_generator_refactored_monolith.py`).
 
 ## High-Level Summary
 
@@ -63,3 +80,54 @@ The main challenge was separating responsibilities without breaking the original
 ## Takeaways
 
 This refactor showed that clean structure makes debugging and testing much easier. Small, focused functions are easier to reason about than one large workflow, validation catches bad data earlier, contextual errors make failures faster to diagnose, and an API wrapper makes external service calls more reliable and reusable. The process also showed the value of testing with fake clients so the core behavior can be verified without spending API calls or depending on network availability.
+
+
+---
+
+## Stage 2 - monolith to package
+
+Stage 1 fixed the structure of the code but left real engineering problems.
+Stage 2 addressed them.
+
+### What was still wrong after Stage 1
+
+| Problem | Evidence in the Stage 1 module | Consequence |
+| --- | --- | --- |
+| Retries were indiscriminate | `except Exception` inside the retry loop | A 401 or an unknown model name was retried 3 times, always failing, wasting time and money |
+| Debug logging leaked image payloads | `logger.debug("OpenAI request messages: %s", messages)` | Enabling `DEBUG` would write megabytes of base64 image data to `product_generator.log` |
+| Quality requirements were stated but not enforced | The prompt asked for a 60-char title; `ProductListing` only checked `title: str` | A 74-character title validated cleanly and shipped |
+| One 1,129-line module | Everything from dataset loading to `print()` in one file | Hard to navigate; presentation and business logic entangled |
+| Duplicate wrapper | `openai_wrapper.py` was a stale copy of the in-file `OpenAIWrapper` | Two implementations could drift apart |
+| No tests | No test files existed | Every change was unverified |
+| Untestable without a key | `create_openai_client()` required `OPENAI_API_KEY` | The project could not be run or reviewed without spending money |
+
+### What Stage 2 changed
+
+| Area | Stage 1 | Stage 2 |
+| --- | --- | --- |
+| Structure | One module, 1,129 lines | 11 modules with a dependency rule: `models`/`prompts`/`parsing`/`quality` are pure, `openai_client` owns transport, `pipeline` orchestrates, `cli` owns output |
+| Retry policy | Retry every exception | `classify_error()` maps failures to categories; only rate limits, timeouts, connection errors and 5xx are retried |
+| Backoff | `backoff * 2**(n-1)`, no jitter, no cap | Exponential with full jitter, capped at 30s, honours `Retry-After` |
+| Output contract | Types only | Title <= 60 chars, description 150-200 words, 5-7 features, 10-15 distinct keywords, `extra="forbid"` |
+| Quality measurement | None | `quality.py` computes every derived value in Python and emits a report |
+| Log safety | Debug logged full messages | `RedactingFilter` on every handler strips base64, keys and auth headers; only counts and sizes are logged |
+| Offline execution | Not possible | `--mock` runs the full pipeline with a deterministic fake client, no key, no sockets |
+| CLI | Edit constants in the file | `argparse` with validated options and meaningful exit codes |
+| Configuration | Module-level constants | `PipelineConfig` dataclass, CLI-driven |
+| Tests | None | 254 tests, 98.72% coverage, including tests that fail if a socket opens or an import has side effects |
+| Packaging | `requirements.txt` freeze of 51 pinned packages | `pyproject.toml` with 4 runtime dependencies and optional `dev`/`dataset` extras |
+| CI | None | Lint, format check, tests, coverage gate, offline demo, evaluation, secret scan |
+
+### Behaviour deliberately changed
+
+Stage 1 preserved the original behaviour. Stage 2 did not, in three places:
+
+1. **Non-conforming listings are now rejected.** Previously any well-formed
+   JSON was accepted. A listing that violates the length or count rules now
+   raises `ParseError` and is recorded as a failure. This is the point of the
+   change: the requirements were always in the prompt, but nothing enforced
+   them.
+2. **Permanent failures fail immediately** rather than after three attempts.
+3. **The output record gained `quality` and `api` sections.** The `id`,
+   `product_name`, `category`, `status` and `listing` fields are unchanged, so
+   existing consumers of those keys still work.
