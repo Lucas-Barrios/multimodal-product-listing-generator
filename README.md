@@ -1,11 +1,18 @@
-# Product Listing Generator
+# Multimodal AI Product Listing Generator
 
 [![CI](https://github.com/Lucas-Barrios/multimodal-product-listing-generator/actions/workflows/ci.yml/badge.svg)](https://github.com/Lucas-Barrios/multimodal-product-listing-generator/actions/workflows/ci.yml)
 [![Coverage](https://img.shields.io/badge/coverage-98.26%25-brightgreen)](docs/evaluation.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 
-**A tested multimodal AI pipeline that turns product images and catalogue metadata into validated e-commerce listings.**
+**Portfolio case study:** [Read the case study](https://lucasbarrios.co/work/multimodal-product-listing-generator) · **Interactive deterministic demo:** [Try the demo](https://lucasbarrios.co/work/multimodal-product-listing-generator/demo)
+
+**A tested multimodal AI engineering case study that turns product images and
+catalogue metadata into validated e-commerce listings using Python, OpenAI
+GPT-4o Vision, Pydantic, and deterministic quality checks.**
+
+> The portfolio demo is deterministic and credential-free. It demonstrates the
+> validation and evaluation harness, not live model quality or business impact.
 
 It demonstrates structured output validation, retry-safe API integration,
 deterministic error handling, batch processing, safe logging, offline testing
