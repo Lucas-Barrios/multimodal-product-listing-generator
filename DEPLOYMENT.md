@@ -49,8 +49,12 @@ curl -s -o page.html -w "%{http_code}\n" http://localhost:8555/   # -> 200
 grep -E 'sk-[A-Za-z0-9_-]{8,}|OPENAI_API_KEY' page.html   # -> no matches
 ```
 
-Upload rejection, size limits, EXIF stripping and error safety are covered by
-`tests/test_demo_safety.py` (22 tests), which runs in CI.
+Upload rejection, size limits, EXIF stripping, configuration resolution,
+credential containment and error safety are covered by
+`tests/test_demo_safety.py` (62 tests), which runs in CI. The configuration
+tests assert the deterministic default, both sources for `DEMO_MODE`, live mode
+without a key, that no secret appears in rendered output or logs, and that
+deterministic mode opens no socket.
 
 ---
 
@@ -62,6 +66,39 @@ Upload rejection, size limits, EXIF stripping and error safety are covered by
 - A Streamlit Community Cloud account linked to that GitHub account.
 - **For live mode only:** an OpenAI API key with a spend limit set on it.
 
+### Where configuration lives
+
+Both settings are **server-side Streamlit secrets**. Neither is ever sent to the
+browser, and **neither may be committed to the repository**.
+
+| Name | Required | Purpose |
+| --- | --- | --- |
+| `DEMO_MODE` | No | `deterministic` (default) or `live`. Omit it entirely for the safe default. |
+| `OPENAI_API_KEY` | Only in live mode | The provider credential. Server-side only; never rendered, logged or returned. |
+
+`.streamlit/secrets.toml` is gitignored. Only
+[`.streamlit/secrets.toml.example`](.streamlit/secrets.toml.example), which
+contains no real value, is committed. Paste real values into the Streamlit Cloud
+*Secrets* panel, never into a file under version control.
+
+How `DEMO_MODE` resolves, in order:
+
+1. The **process environment**, if set to a non-blank value.
+2. **`st.secrets`**, if the environment does not set it.
+3. **`deterministic`** if neither source provides a value.
+
+Whitespace and case are normalised, so `" Live "` and `"LIVE"` both mean `live`.
+An unrecognised value is a **configuration error**: the app refuses to start
+serving rather than guessing a mode. It never silently falls into live mode.
+
+---
+
+## Deployment A: deterministic (recommended, deploy this first)
+
+The deterministic deployment is the safe default and the one to stand up first.
+It **requires no API key, makes no network calls to the provider, and costs
+nothing**. Output comes from a built-in offline fixture.
+
 ### Steps
 
 1. **Push the repository** to GitHub (public, or private with Streamlit granted
@@ -71,35 +108,70 @@ Upload rejection, size limits, EXIF stripping and error safety are covered by
 
    | Field | Value |
    | --- | --- |
-   | Repository | `<your-account>/product_generator` |
+   | Repository | `Lucas-Barrios/multimodal-product-listing-generator` |
    | Branch | `main` |
    | Main file path | `demo/app.py` |
    | Python version | 3.11 or later |
 
-3. **Set secrets** in *Advanced settings → Secrets*. Paste **only** the names
-   below with your own values. Never commit these.
+3. **Set no secrets at all.** Leave the *Secrets* panel empty. With no
+   `DEMO_MODE` and no `OPENAI_API_KEY`, the app resolves to `deterministic` by
+   default.
+
+   Optionally, to state the mode explicitly rather than relying on the default,
+   add only:
 
    ```toml
+   DEMO_MODE = "deterministic"
+   ```
+
+   Do **not** add `OPENAI_API_KEY` for a deterministic deployment. It is not
+   read in this mode, and a key that is not present cannot be leaked or billed.
+
+4. **Deploy** and wait for the build.
+
+5. **Run the eight smoke checks** below. Check 4 will return a listing produced
+   from the offline fixture.
+
+---
+
+## Deployment B: live (optional, opt-in, costs money)
+
+**Only do this if you intend to pay for traffic from anyone who finds the URL.**
+Live mode sends every upload and prompt to the model provider. Deploy and verify
+deterministic mode first.
+
+### Prerequisites
+
+- A working deterministic deployment that has passed all eight smoke checks.
+- An OpenAI API key **with a hard spend limit already set on it** in the
+  provider dashboard.
+
+### Steps
+
+1. **Set a hard spend limit on the key** in your provider's dashboard. Do this
+   before the key ever reaches the Secrets panel.
+
+2. **Add both secrets** in *Advanced settings → Secrets*. Paste **only** these
+   names with your own values, and never commit them:
+
+   ```toml
+   DEMO_MODE = "live"
    OPENAI_API_KEY = "sk-..."
    ```
 
-   Required secret names:
+   Live mode requires **both**. If `DEMO_MODE = "live"` is set without a key,
+   the app does not fall back to deterministic output and does not crash: it
+   reports that live generation is not configured and generates nothing.
 
-   | Name | Required | Notes |
-   | --- | --- | --- |
-   | `OPENAI_API_KEY` | Only when `DEMO_MODE = "live"` | Server-side only. Never rendered. |
+3. **Reboot the app** so the new secrets are picked up.
 
-4. **Choose the mode.** Add to the same Secrets panel:
+4. **Re-run all eight smoke checks**, paying particular attention to checks 6
+   and 8 — the ones that assert no key material reaches the browser and that
+   failures stay free of stack traces and configuration details.
 
-   ```toml
-   DEMO_MODE = "deterministic"   # offline; no key needed; costs nothing
-   # DEMO_MODE = "live"          # real model calls; costs real money
-   ```
-
-   **Deploy in `deterministic` first.** Confirm the page works, then switch to
-   `live` only if you intend to pay for public traffic.
-
-5. **Deploy** and wait for the build.
+5. **To revert to deterministic**, set `DEMO_MODE = "deterministic"`, **remove
+   `OPENAI_API_KEY` from the Secrets panel**, and reboot. Removing the app alone
+   does not invalidate the key — revoke it in the provider dashboard.
 
 ---
 
@@ -152,8 +224,8 @@ new sessions.
 
 1. **Delete the app** at <https://share.streamlit.io> → app menu → *Delete*.
    This stops all serving immediately.
-2. **Revoke the API key** in your provider's dashboard. Deleting the app does
-   not invalidate the key.
+2. **Revoke the API key** in your provider's dashboard (live deployments only).
+   Deleting the app does not invalidate the key.
 3. **Remove the secrets** from any Streamlit Cloud settings you kept.
 4. **Remove the URL** from `README.md` and restore the
    `deployment URL: not yet provisioned` banner at the top of this file.
@@ -206,6 +278,12 @@ its dependencies pinned, its server configuration written, its secrets template
 committed without a secret, and the app verified running locally with a passing
 health check and a clean page source.
 
-**Remaining manual steps:** 1 through 5 under
-[Deploying to Streamlit Community Cloud](#deploying-to-streamlit-community-cloud),
-followed by the eight smoke-test checks.
+**Remaining manual steps:** steps 1 through 5 under
+[Deployment A: deterministic](#deployment-a-deterministic-recommended-deploy-this-first),
+followed by the eight smoke-test checks. Live mode
+([Deployment B](#deployment-b-live-optional-opt-in-costs-money)) is optional and
+should be attempted only after deterministic mode passes all eight.
+
+No deployment URL is recorded anywhere in this repository, because none exists
+yet. Do not add one to `README.md` until it has been deployed and has passed
+every check above.

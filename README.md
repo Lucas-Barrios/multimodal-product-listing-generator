@@ -14,7 +14,7 @@ quality.
 
 The coverage badge is **static**, updated by hand when the baseline changes: no
 coverage service is configured for this repository. It records a local
-`pytest --cov` run — 98.26% across 474 tests, verified 2026-09-03. CI enforces a
+`pytest --cov` run — 98.26% across 514 tests, verified 2026-09-03. CI enforces a
 90% floor on every push, so the badge cannot silently overstate an unenforced
 number.
 
@@ -155,8 +155,8 @@ python -m product_generator.evaluation --live --dry-run \
 # Local human review of a completed run
 python -m product_generator.review --run evaluation/runs/<run_id>
 
-# Public demo, offline mode
-pip install -e ".[demo]" && DEMO_MODE=deterministic streamlit run demo/app.py
+# Public demo, offline mode (deterministic is the default; no key, no network)
+pip install -e ".[demo]" && streamlit run demo/app.py
 ```
 
 See [§7](#7-evidence-what-is-measured-and-what-is-not) for what each of these
@@ -248,7 +248,7 @@ Observed on this repository (Python 3.13.9, macOS, openai 2.35.1):
 
 | Metric | Result |
 | --- | --- |
-| Tests | 474 passing, 0 failing |
+| Tests | 514 passing, 0 failing |
 | Coverage (core package) | 98.26%, gate at 90% |
 | Lint | `ruff check` clean, `ruff format --check` clean |
 | Offline demo | 3/3 listings, exit 0, sockets blocked |
@@ -353,17 +353,54 @@ until records for both conditions exist.
 ## 8. Public demo
 
 > **Deployment URL: not yet provisioned.** The app is built and verified
-> locally; it has not been deployed, because this environment has no hosting
-> credentials. See [`DEPLOYMENT.md`](DEPLOYMENT.md).
+> locally; it has **not** been deployed, because this environment has no hosting
+> credentials. No URL appears anywhere in this repository because none exists
+> yet. See [`DEPLOYMENT.md`](DEPLOYMENT.md).
+
+### Run it locally
 
 ```bash
 pip install -e ".[demo]"
-DEMO_MODE=deterministic streamlit run demo/app.py   # offline, no key, no cost
+streamlit run demo/app.py            # deterministic by default: no key, no network, no cost
 ```
+
+`DEMO_MODE` is optional. With nothing set, the demo runs deterministic —
+offline, against a built-in fixture. Setting it explicitly is equivalent:
+
+```bash
+DEMO_MODE=deterministic streamlit run demo/app.py   # same as the default
+DEMO_MODE=live streamlit run demo/app.py            # opt-in; needs a key; costs money
+```
+
+### Configuration
+
+`DEMO_MODE` resolves from the **process environment** first, then from
+server-side **`st.secrets`**, and defaults to `deterministic` when neither
+provides a value. Whitespace and case are normalised. An unrecognised value is
+a configuration error that fails closed — the demo never silently falls into
+live mode.
+
+| Mode | API key | Network | Cost | Output |
+| --- | --- | --- | --- | --- |
+| `deterministic` (default) | Not required, not read | None | $0.00 | Built-in offline fixture |
+| `live` (opt-in) | Required | Calls the provider | Real spend | Live model response |
+
+`OPENAI_API_KEY` and `DEMO_MODE` belong in **server-side Streamlit secrets**
+(or the process environment) and must **never be committed**.
+`.streamlit/secrets.toml` is gitignored; only the `.example` file is tracked.
+
+### Deploying
+
+Deploy deterministic mode first, with an empty Secrets panel, then run the
+eight post-deployment smoke checks. Live mode is a separate, optional
+deployment that requires a key with a hard spend limit already set on it. Full
+steps, secret handling, smoke checks and teardown are in
+[`DEPLOYMENT.md`](DEPLOYMENT.md).
 
 | Property | Behaviour |
 | --- | --- |
 | Deployment target | Streamlit Community Cloud (container alternative documented) |
+| Entry point | `demo/app.py` |
 | Secrets | Server-side only. The key is never rendered, logged or returned. |
 | Uploads | JPG/PNG/WEBP only, ≤ 5 MB, 16–6000 px. Type verified by decoding, not by extension. |
 | Privacy | EXIF (including GPS) stripped by re-encoding from pixels. **Nothing is persisted.** |
@@ -371,10 +408,11 @@ DEMO_MODE=deterministic streamlit run demo/app.py   # offline, no key, no cost
 | Errors | Short human messages. No stack traces, host names or configuration details. |
 | Deterministic mode | Runs the whole page offline against the fixture fake, for screenshots and smoke tests. |
 
-**Known limitations.** The session cap is not a billing control — set a hard
-spend limit on the key before enabling live mode publicly. Deterministic mode
-returns fixture copy, not model output. Teardown instructions are in
-[`DEPLOYMENT.md`](DEPLOYMENT.md).
+**Known limitations.** The session cap is **not a billing control** — set a hard
+spend limit on the key before enabling live mode publicly, and note that a
+determined visitor can open new sessions. Deterministic mode returns fixture
+copy, not model output, so it establishes nothing about live model quality.
+Teardown instructions are in [`DEPLOYMENT.md`](DEPLOYMENT.md).
 
 ## 9. Security and privacy
 
@@ -441,7 +479,7 @@ This began as a single-file lab script. Both versions are preserved in
 | --- | --- | --- |
 | Structure | One 164-line script | 24-module package, layered |
 | Import safety | **Downloaded a dataset and called the API on import** | Every module inert on import (enforced by test) |
-| Tests | None | 474 tests, 98.26% coverage |
+| Tests | None | 514 tests, 98.26% coverage |
 | Retries | None | Selective, with jittered backoff and `Retry-After` |
 | Error handling | One bare `except Exception` returning a string | Typed categories, structured results |
 | Output validation | `json.loads()`, anything accepted | Strict Pydantic + deterministic quality report |

@@ -12,6 +12,9 @@ Security posture, stated plainly because this page is reachable by anyone:
 * Errors are shown as short human messages; stack traces stay in the server log.
 * ``DEMO_MODE=deterministic`` runs the whole page against the offline fake, so
   screenshots and smoke tests need no key and cost nothing.
+* ``DEMO_MODE`` resolves environment first, then server-side Streamlit secrets,
+  then defaults to ``deterministic``. An unrecognised value is a configuration
+  error, not a silent fallback into live mode.
 """
 
 from __future__ import annotations
@@ -58,13 +61,100 @@ PRIVACY_WARNING = (
 )
 
 
+#: The only modes the demo will run in. Anything else is a configuration error.
+DETERMINISTIC_MODE = "deterministic"
+LIVE_MODE = "live"
+SUPPORTED_MODES = frozenset({DETERMINISTIC_MODE, LIVE_MODE})
+
+#: Default when neither the environment nor secrets say otherwise. Safe by
+#: default: no key required, no network call, no spend.
+DEFAULT_MODE = DETERMINISTIC_MODE
+
+
+class UnsafeConfiguration(RuntimeError):
+    """Raised when configuration cannot be resolved to a safe, known mode.
+
+    Carrying a distinct type keeps the failure out of the generic
+    "something went wrong" bucket, so a misconfigured deployment is reported as
+    a configuration problem rather than a transient one.
+    """
+
+
+def _read_secret(name: str) -> str | None:
+    """Read one server-side Streamlit secret, or ``None`` if unavailable.
+
+    ``st.secrets`` is server-side: it is never serialised to the browser.
+    Absence is the normal case -- no secrets file locally, streamlit not
+    installed in the test environment -- so every failure resolves to ``None``
+    rather than propagating.
+    """
+    try:
+        import streamlit as st
+
+        value = st.secrets.get(name)  # type: ignore[union-attr]
+    except Exception:  # noqa: BLE001 - no streamlit, no secrets file: both normal
+        return None
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _normalise_mode(raw: str, source: str) -> str:
+    """Normalise whitespace and case, then require a supported mode.
+
+    Fails closed: an unsupported value raises instead of being coerced, because
+    silently reading ``"Live "`` as deterministic would mislead an operator, and
+    silently reading a typo as live would spend money.
+    """
+    mode = raw.strip().lower()
+    if not mode:
+        return DEFAULT_MODE
+    if mode not in SUPPORTED_MODES:
+        # The offending value is deliberately not echoed: this message reaches
+        # a log, and configuration values should not be reproduced there.
+        raise UnsafeConfiguration(
+            f"DEMO_MODE from {source} is not a supported mode. "
+            f"Use one of: {', '.join(sorted(SUPPORTED_MODES))}."
+        )
+    return mode
+
+
 def demo_mode() -> str:
-    """``deterministic`` runs offline; ``live`` calls the provider."""
-    return os.getenv("DEMO_MODE", "deterministic").strip().lower()
+    """Resolve the demo mode: environment, then secrets, then the safe default.
+
+    ``deterministic`` runs offline; ``live`` calls the provider. The process
+    environment wins so a container or a local shell can override a deployment's
+    secrets without editing them.
+    """
+    from_env = os.getenv("DEMO_MODE")
+    if from_env is not None and from_env.strip():
+        return _normalise_mode(from_env, "the environment")
+
+    from_secrets = _read_secret("DEMO_MODE")
+    if from_secrets is not None:
+        return _normalise_mode(from_secrets, "Streamlit secrets")
+
+    return DEFAULT_MODE
 
 
 def is_deterministic() -> bool:
-    return demo_mode() != "live"
+    """True unless configuration explicitly and validly selects live mode."""
+    return demo_mode() != LIVE_MODE
+
+
+def resolved_mode_or_error() -> tuple[str | None, str | None]:
+    """Resolve the mode for rendering, returning ``(mode, error_message)``.
+
+    ``main`` renders a page before any generation is attempted, so it needs the
+    mode without raising into Streamlit's render loop. Exactly one element of
+    the pair is ever populated.
+    """
+    try:
+        return demo_mode(), None
+    except UnsafeConfiguration as error:
+        logger.error("demo configuration rejected: %s", type(error).__name__)
+        return None, str(error)
 
 
 def get_api_key() -> str | None:
@@ -76,13 +166,7 @@ def get_api_key() -> str | None:
     key = os.getenv("OPENAI_API_KEY")
     if key and key.strip():
         return key.strip()
-    try:
-        import streamlit as st
-
-        value = st.secrets.get("OPENAI_API_KEY")  # type: ignore[union-attr]
-        return str(value).strip() or None if value else None
-    except Exception:  # noqa: BLE001 - no secrets file configured is normal
-        return None
+    return _read_secret("OPENAI_API_KEY")
 
 
 def build_client(model: str) -> OpenAIClient:
@@ -162,6 +246,10 @@ def _user_message(error: Exception) -> str:
     """Never surface an exception string: it can echo configuration details."""
     if isinstance(error, UploadRejected):
         return str(error)
+    if isinstance(error, UnsafeConfiguration):
+        # UnsafeConfiguration is raised before any provider call, and its own
+        # message names no value, so it is safe to show as-is.
+        return "The demo is not configured correctly. Please contact the maintainer."
     if isinstance(error, RuntimeError) and "no API key" in str(error):
         return "The demo is not configured for live generation right now."
     return "Something went wrong while generating the listing. Please try again."
@@ -174,13 +262,20 @@ def main() -> None:  # pragma: no cover - exercised manually and by smoke tests
     st.set_page_config(page_title="Product Listing Generator", page_icon="🏷️", layout="wide")
 
     st.title("Product Listing Generator")
+
+    mode, config_error = resolved_mode_or_error()
+    if config_error is not None:
+        # Fail closed: render nothing that could imply the demo is usable.
+        st.error(config_error)
+        st.stop()
+
     st.write(
         "Upload a product photo, add the catalogue fields you have, and get a "
         "**validated** listing: title, description, features and keywords — "
         "every length requirement checked in code, not trusted to the model."
     )
 
-    if is_deterministic():
+    if mode == DETERMINISTIC_MODE:
         st.info(
             "**Deterministic demo mode.** Output comes from a built-in offline "
             "fixture, not a live model call. No API key is used and nothing is sent anywhere."

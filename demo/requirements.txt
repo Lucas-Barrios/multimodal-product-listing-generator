@@ -1,5 +1,21 @@
 # Streamlit Community Cloud installs from this file.
 # Pinned to the tested majors; the package itself is installed from the repo root.
+#
+# Ranges deliberately match the [project.dependencies] declaration in
+# pyproject.toml, so the demo and the CLI resolve the same versions. They are
+# not narrowed further: the versions verified locally on 2026-09-03 were
+# openai 2.54.0, pydantic 2.13.5, pillow 12.3.0 on Python 3.13, all of which
+# fall inside these ranges. streamlit is not installed in the offline
+# verification environment, so no tighter streamlit pin has been verified here.
+#
+# Every third-party module the demo imports at runtime is listed below:
+#   streamlit      -> demo/app.py (UI)
+#   openai         -> product_generator.openai_client (live mode only)
+#   pydantic       -> product_generator.models (validation)
+#   pillow         -> demo/upload_guard.py, product_generator.parsing
+#   python-dotenv  -> product_generator local .env loading
+# `datasets` and `pandas` are NOT required: they are lazy imports reached only
+# by the HuggingFace loader, which the demo never calls.
 streamlit>=1.30,<2
 openai>=1.40,<3
 pydantic>=2.7,<3
