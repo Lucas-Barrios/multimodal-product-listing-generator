@@ -103,9 +103,13 @@ Stage 2 addressed them.
 
 ### What Stage 2 changed
 
+The "Stage 2" column describes the package as it stands today. Test and
+coverage figures are from the verified baseline of 2026-09-03 (514 tests,
+98.26% coverage); re-run `pytest --cov` for the current numbers.
+
 | Area | Stage 1 | Stage 2 |
 | --- | --- | --- |
-| Structure | One module, 1,129 lines | 11 modules with a dependency rule: `models`/`prompts`/`parsing`/`quality` are pure, `openai_client` owns transport, `pipeline` orchestrates, `cli` owns output |
+| Structure | One module, 1,129 lines | 24 modules with a dependency rule: `models`/`prompts`/`parsing`/`quality` are pure, `openai_client` owns transport, `pipeline` orchestrates, `cli` owns output |
 | Retry policy | Retry every exception | `classify_error()` maps failures to categories; only rate limits, timeouts, connection errors and 5xx are retried |
 | Backoff | `backoff * 2**(n-1)`, no jitter, no cap | Exponential with full jitter, capped at 30s, honours `Retry-After` |
 | Output contract | Types only | Title <= 60 chars, description 150-200 words, 5-7 features, 10-15 distinct keywords, `extra="forbid"` |
@@ -114,7 +118,7 @@ Stage 2 addressed them.
 | Offline execution | Not possible | `--mock` runs the full pipeline with a deterministic fake client, no key, no sockets |
 | CLI | Edit constants in the file | `argparse` with validated options and meaningful exit codes |
 | Configuration | Module-level constants | `PipelineConfig` dataclass, CLI-driven |
-| Tests | None | 254 tests, 98.72% coverage, including tests that fail if a socket opens or an import has side effects |
+| Tests | None | 514 tests, 98.26% coverage, including tests that fail if a socket opens or an import has side effects |
 | Packaging | `requirements.txt` freeze of 51 pinned packages | `pyproject.toml` with 4 runtime dependencies and optional `dev`/`dataset` extras |
 | CI | None | Lint, format check, tests, coverage gate, offline demo, evaluation, secret scan |
 

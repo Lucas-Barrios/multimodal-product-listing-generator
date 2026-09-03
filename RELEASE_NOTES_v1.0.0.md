@@ -20,6 +20,11 @@
 All checks below were run offline on 2026-09-03 against commit `c29ede5`
 plus the uncommitted working tree, on Python 3.13.9 (macOS).
 
+> These figures are a point-in-time record of the v1.0.0 release and are not
+> updated as the project moves on. Later commits added tests: the suite stands
+> at 514 tests at the current HEAD, at the same 98.26% coverage. See the README
+> for the current baseline.
+
 - Ruff linting (`ruff check .`): passed, all checks passed.
 - Ruff formatting (`ruff format --check .`): passed, 71 files already formatted.
 - Full offline test suite: **474 passed**.

@@ -52,3 +52,9 @@ All 3 processed products returned complete, well-structured JSON listings. The m
 ---
 
 *GitHub: [github.com/Lucas-Barrios/ai-product-listing-generator](https://github.com/Lucas-Barrios/ai-product-listing-generator)*
+
+> **Historical document.** This is the original April 2026 lab write-up,
+> preserved unedited. The repository has since been renamed: the current
+> canonical location is
+> [github.com/Lucas-Barrios/multimodal-product-listing-generator](https://github.com/Lucas-Barrios/multimodal-product-listing-generator).
+> The link above is retained as it appeared in the original submission.
