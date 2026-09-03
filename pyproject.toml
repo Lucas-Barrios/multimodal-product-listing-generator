@@ -44,8 +44,8 @@ product-generator-evaluate = "product_generator.evaluation:main"
 product-generator-review = "product_generator.review:main"
 
 [project.urls]
-Homepage = "https://github.com/Lucas-Barrios/product_generator_refactored"
-Repository = "https://github.com/Lucas-Barrios/product_generator_refactored"
+Homepage = "https://github.com/Lucas-Barrios/multimodal-product-listing-generator"
+Repository = "https://github.com/Lucas-Barrios/multimodal-product-listing-generator"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/product_generator"]

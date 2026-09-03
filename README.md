@@ -1,6 +1,6 @@
 # Product Listing Generator
 
-[![CI](https://github.com/Lucas-Barrios/product_generator_refactored/actions/workflows/ci.yml/badge.svg)](https://github.com/Lucas-Barrios/product_generator_refactored/actions/workflows/ci.yml)
+[![CI](https://github.com/Lucas-Barrios/multimodal-product-listing-generator/actions/workflows/ci.yml/badge.svg)](https://github.com/Lucas-Barrios/multimodal-product-listing-generator/actions/workflows/ci.yml)
 [![Coverage](https://img.shields.io/badge/coverage-98.26%25-brightgreen)](docs/evaluation.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
@@ -23,8 +23,8 @@ number.
 Run the deterministic offline demo with no API key and no network access:
 
 ```bash
-git clone https://github.com/Lucas-Barrios/product_generator_refactored.git
-cd product_generator_refactored
+git clone https://github.com/Lucas-Barrios/multimodal-product-listing-generator.git
+cd multimodal-product-listing-generator
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 python -m product_generator --mock
