@@ -21,7 +21,7 @@ quality.
 
 The coverage badge is **static**, updated by hand when the baseline changes: no
 coverage service is configured for this repository. It records a local
-`pytest --cov` run — 98.26% across 514 tests, verified 2026-09-03. CI enforces a
+`pytest --cov` run: 98.26% across 514 tests, verified 2026-09-03. CI enforces a
 90% floor on every push, so the badge cannot silently overstate an unenforced
 number.
 
@@ -54,7 +54,7 @@ calls are never made by the default commands.
 
 Retailers with large catalogues need a title, description, feature list and SEO
 keywords for every product. Writing them by hand does not scale, and the naive
-LLM approach — prompt a vision model and store whatever comes back — fails in
+LLM approach (prompt a vision model and store whatever comes back) fails in
 production for reasons that have little to do with the model:
 
 - The model returns prose around its JSON, or wraps it in markdown fences.
@@ -72,12 +72,12 @@ A small Python package with one job, done carefully.
 
 | Capability | How |
 | --- | --- |
-| Strict output contract | Pydantic models enforce title ≤ 60 chars, 150–200 word description, 5–7 features, 10–15 distinct keywords. Unknown fields rejected. |
+| Strict output contract | Pydantic models enforce title ≤ 60 chars, 150 to 200 word description, 5 to 7 features, 10 to 15 distinct keywords. Unknown fields rejected. |
 | Defensive parsing | Handles plain JSON, ```json fences and bare fences; malformed output raises a typed `ParseError` rather than corrupting results. |
 | Selective retries | Retries rate limits, timeouts, connection failures and 5xx. Never retries auth failures, bad requests or unknown models. |
 | Backoff | Exponential with full jitter, capped at 30s, honouring `Retry-After`. |
 | Safe logging | Base64 payloads, API keys and auth headers are redacted by a filter on every handler. Verified by a DEBUG-level end-to-end test. |
-| Deterministic quality scoring | Every derived count computed in Python — never by the model. |
+| Deterministic quality scoring | Every derived count is computed in Python, never by the model. |
 | Offline mode | A fake client produces deterministic conforming output. Tests fail if anything opens a socket. |
 | Observability | Per-request attempts, latency, tokens and estimated cost as safe metadata. |
 
@@ -115,7 +115,7 @@ flowchart TB
     LOG -.guards.-> PA
 ```
 
-The dependency rule: `models`, `prompts`, `parsing` and `quality` are pure — no
+The dependency rule: `models`, `prompts`, `parsing` and `quality` are pure: no
 I/O, no SDK imports, no network. `openai_client` owns the transport.
 `pipeline` orchestrates. `cli` owns all console output. Every module is safe to
 import, which is enforced by a test.
@@ -227,7 +227,7 @@ or missing credentials · `3` unexpected runtime error.
 ```
 
 > The `api` values above come from the deterministic mock client. They are
-> fixture values that exercise the cost path — not live API measurements.
+> fixture values that exercise the cost path, not live API measurements.
 
 ## 7. Evidence: what is measured, and what is not
 
@@ -242,7 +242,7 @@ below are defined in
 | **Human review** | `implemented_not_yet_measured` | Rubric and review tool exist; **no reviewer has scored anything.** |
 | **User / business impact** | `not_measured` | Protocol and schema exist; **no participant has run the study.** |
 
-### 7.1 Offline harness evidence — `measured`
+### 7.1 Offline harness evidence: `measured`
 
 ```bash
 ruff check . && ruff format --check .                     # lint
@@ -268,7 +268,7 @@ deterministic fixture, not a model result. It proves the validation layer
 accepts conforming output and computes derived values correctly. It says
 nothing about the quality of what a real model returns.
 
-### 7.2 Live model evidence — `implemented_not_yet_measured`
+### 7.2 Live model evidence: `implemented_not_yet_measured`
 
 A gated benchmark exists and captures, per call: prompt/completion/total
 tokens, model, response id, start and end timestamps, wall-clock latency,
@@ -291,13 +291,13 @@ python -m product_generator.evaluation \
 
 | Field | Value |
 | --- | --- |
-| Model | not measured — no run executed |
+| Model | not measured, no run executed yet |
 | SDK version | openai 2.35.1 (installed; recorded in every manifest) |
 | Dataset version | `v1`, 12 synthetic fixtures |
 | Run date | not measured |
 | Examples | not measured |
 | Token usage | not measured |
-| Cost | `unavailable` — no dated prices configured in `config/pricing.json` |
+| Cost | `unavailable`: no dated prices configured in `config/pricing.json` |
 | Latency distribution | not measured |
 | Failure rate | not measured |
 
@@ -307,7 +307,7 @@ version, timestamps, attempt counts, budget and latency. Publish one with
 `--export-run`, which strips through an allowlist and refuses to write if the
 output would contain a key, an image payload or an auth header.
 
-### 7.3 Human evidence — `implemented_not_yet_measured`
+### 7.3 Human evidence: `implemented_not_yet_measured`
 
 ```bash
 python -m product_generator.review --run evaluation/runs/<run_id>
@@ -316,21 +316,21 @@ python -m product_generator.review --run evaluation/runs/<run_id> --summary
 
 | Field | Value |
 | --- | --- |
-| Rubric version | `v1` — [`docs/human_review_rubric.md`](docs/human_review_rubric.md) |
+| Rubric version | `v1`, see [`docs/human_review_rubric.md`](docs/human_review_rubric.md) |
 | Reviewers | **0** |
 | Reviewed listings | **0** |
 | Visual accuracy | not measured |
 | Hallucination rate | not measured |
-| Inter-rater agreement | not measured — requires two reviewers overlapping on ≥ 2 listings |
+| Inter-rater agreement | not measured; needs two reviewers overlapping on ≥ 2 listings |
 
-Six dimensions scored 1–5 with anchors at 1, 3 and 5: visual accuracy, metadata
+Six dimensions scored 1 to 5 with anchors at 1, 3 and 5: visual accuracy, metadata
 consistency, hallucination safety, e-commerce usefulness, SEO relevance,
 overall acceptability. Every score is `null` until a person enters one, and
 `aggregate_reviews` returns `not_measured` rather than an average over zero
 reviews.
 
 **Hallucination is defined carefully.** A claim is not a hallucination merely
-because the image cannot prove it — that is `not_verifiable`, and it is
+because the image cannot prove it. That is `not_verifiable`, and it is
 excluded from the denominator. Only a human-confirmed `unsupported` claim
 counts:
 
@@ -342,17 +342,17 @@ claim_hallucination_rate   = confirmed_unsupported_claims / reviewed_verifiable_
 Intervals use the Wilson score method. The extractor proposes candidates by
 keyword; **it is an aid to review, never ground truth.**
 
-### 7.4 User and business evidence — `not_measured`
+### 7.4 User and business evidence: `not_measured`
 
 | Field | Value |
 | --- | --- |
 | Participants | **0** |
-| Protocol | baseline vs. assisted, within-participant, order-randomised — [`docs/impact_study.md`](docs/impact_study.md) |
+| Protocol | baseline vs. assisted, within-participant, order-randomised, see [`docs/impact_study.md`](docs/impact_study.md) |
 | Time to acceptable output | not measured |
 | Edit counts | not measured |
 | Acceptance rate | not measured |
 | Cost per accepted listing | not measured |
-| Revenue / conversion impact | **unclaimed** — requires a real business experiment, never run here |
+| Revenue / conversion impact | **unclaimed**: needs a real business experiment, never run here |
 
 Formulas are implemented in `product_generator.impact` and refuse to compute
 until records for both conditions exist.
@@ -371,7 +371,7 @@ pip install -e ".[demo]"
 streamlit run demo/app.py            # deterministic by default: no key, no network, no cost
 ```
 
-`DEMO_MODE` is optional. With nothing set, the demo runs deterministic —
+`DEMO_MODE` is optional. With nothing set, the demo runs deterministically,
 offline, against a built-in fixture. Setting it explicitly is equivalent:
 
 ```bash
@@ -384,7 +384,7 @@ DEMO_MODE=live streamlit run demo/app.py            # opt-in; needs a key; costs
 `DEMO_MODE` resolves from the **process environment** first, then from
 server-side **`st.secrets`**, and defaults to `deterministic` when neither
 provides a value. Whitespace and case are normalised. An unrecognised value is
-a configuration error that fails closed — the demo never silently falls into
+a configuration error that fails closed, so the demo never silently falls into
 live mode.
 
 | Mode | API key | Network | Cost | Output |
@@ -409,13 +409,13 @@ steps, secret handling, smoke checks and teardown are in
 | Deployment target | Streamlit Community Cloud (container alternative documented) |
 | Entry point | `demo/app.py` |
 | Secrets | Server-side only. The key is never rendered, logged or returned. |
-| Uploads | JPG/PNG/WEBP only, ≤ 5 MB, 16–6000 px. Type verified by decoding, not by extension. |
+| Uploads | JPG/PNG/WEBP only, ≤ 5 MB, 16 to 6000 px. Type verified by decoding, not by extension. |
 | Privacy | EXIF (including GPS) stripped by re-encoding from pixels. **Nothing is persisted.** |
 | Usage limits | 3 generations per browser session. |
 | Errors | Short human messages. No stack traces, host names or configuration details. |
 | Deterministic mode | Runs the whole page offline against the fixture fake, for screenshots and smoke tests. |
 
-**Known limitations.** The session cap is **not a billing control** — set a hard
+**Known limitations.** The session cap is **not a billing control**. Set a hard
 spend limit on the key before enabling live mode publicly, and note that a
 determined visitor can open new sessions. Deterministic mode returns fixture
 copy, not model output, so it establishes nothing about live model quality.
@@ -425,13 +425,13 @@ Teardown instructions are in [`DEPLOYMENT.md`](DEPLOYMENT.md).
 
 See [`SECURITY.md`](SECURITY.md). Summary:
 
-- `OPENAI_API_KEY` is read from the environment only — never from a CLI
+- `OPENAI_API_KEY` is read from the environment only, never from a CLI
   argument, so it cannot land in a shell history or a process listing. `.env`
   and `.streamlit/secrets.toml` are gitignored.
 - Mock mode, the deterministic demo and every test need no credential at all.
 - Base64 images, API keys, auth headers and full prompts are **never** written
-  to logs — enforced by a redaction filter on every handler and verified by
-  DEBUG-level end-to-end tests covering the pipeline, the benchmark and the demo.
+  to logs. A redaction filter on every handler enforces this, and
+  DEBUG-level end-to-end tests covering the pipeline, the benchmark and the demo verify it.
 - Run outputs, reviewer data and uploaded images are never committed; CI fails
   the build if any appear in git.
 - Reviewer and participant ids are opaque by schema: identifiers containing an
@@ -451,7 +451,7 @@ See [`SECURITY.md`](SECURITY.md). Summary:
   prices deliberately. Add dated rates from your provider to enable estimation.
 - **Synthetic fixtures.** 12 rendered images, not photographs. They test
   whether the system invents attributes; they cannot measure real vision quality.
-- **Small dataset.** n=12 — enough to surface systematic behaviour, far too few
+- **Small dataset.** n=12 is enough to surface systematic behaviour, far too few
   for a confidence interval anyone should act on.
 - **Bounded concurrency, no adaptive rate limiting or resume-after-failure.**
 - **Single provider.** The transport is injectable, but only OpenAI's
@@ -507,20 +507,20 @@ error-handling proof artifacts in
 
 ## 13. What this project does and does not prove
 
-**`measured`** — module structure, test suite, coverage, lint status,
+**`measured`**: module structure, test suite, coverage, lint status,
 deterministic quality checks, offline guarantees, retry classification,
 log-redaction behaviour, upload validation, EXIF stripping, and every safety
 gate on the live benchmark. Every number in §7.1 comes from a command you can
 re-run.
 
-**`illustrative`** — the mock listing content and the token/cost values in the
+**`illustrative`**: the mock listing content and the token/cost values in the
 example output.
 
-**`not_measured`** — live model quality, real latency and cost, human-rated
+**`not_measured`**: live model quality, real latency and cost, human-rated
 visual accuracy, hallucination rate, and user or business impact. The machinery
 to measure each of these exists and is documented; none has been run.
 
-**`unclaimed`** — revenue, conversion and SEO ranking effects. These require a
+**`unclaimed`**: revenue, conversion and SEO ranking effects. These require a
 real business experiment.
 
 This is a portfolio engineering case study, not a deployed system.
@@ -537,4 +537,4 @@ evidence.
 
 ## License
 
-MIT — see [`LICENSE`](LICENSE).
+MIT. See [`LICENSE`](LICENSE).
